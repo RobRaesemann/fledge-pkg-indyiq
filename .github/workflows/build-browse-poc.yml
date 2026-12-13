@@ -1,0 +1,54 @@
+## Browse PoC overlay image (edge-lab only). Runs on push to poc/browse-overlay.
+## Never tags :latest. See docker/fledge-browse-poc/Dockerfile.
+name: build-browse-poc
+
+on:
+  push:
+    branches: [poc/browse-overlay]
+
+env:
+  GH_TOKEN: ${{ secrets.ARTIFACT_PAT }}
+  S2OPCUA_RUN: "49115575375"
+  CORE_IMAGE: ghcr.io/robraesemann/fledge:sha-f9cf5a8
+  TAG: browse-poc-f9cf5a8
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Fetch s2opcua feature/browse-poc .deb and extract the plugin
+        run: |
+          set -euo pipefail
+          gh run download "${S2OPCUA_RUN}" --repo RobRaesemann/fledge-south-s2opcua --dir /tmp/s2
+          deb=$(find /tmp/s2 -name '*.deb' | head -1)
+          echo "deb: ${deb}"
+          dpkg-deb -c "${deb}" | grep -E 'plugins/south/s2opcua' | head
+          dpkg-deb -x "${deb}" /tmp/s2x
+          mkdir -p docker/fledge-browse-poc/s2opcua
+          cp -a /tmp/s2x/usr/local/fledge/plugins/south/s2opcua/. docker/fledge-browse-poc/s2opcua/
+          ls -la docker/fledge-browse-poc/s2opcua
+
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: docker/build-push-action@v6
+        with:
+          context: docker/fledge-browse-poc
+          push: true
+          build-args: |
+            CORE_IMAGE=${{ env.CORE_IMAGE }}
+          tags: |
+            ghcr.io/robraesemann/fledge-with-plugins:${{ env.TAG }}
+
+      - name: Digest (pin this in edge-lab)
+        run: docker buildx imagetools inspect ghcr.io/robraesemann/fledge-with-plugins:${TAG} | grep -m1 Digest
